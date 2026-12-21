@@ -214,12 +214,17 @@ drawLang();
 // ---------- распознавание речи ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, wake = null, timer = 0;
-let segs = [], interim = '', merge = null;
+let segs = [], interim = '', merge = null, lastBatch = null;
 
 function addFinal(t) {
   t = t.trim(); if (!t) return;
   // финальный вариант фразы, которую уже отправили по кнопке, когда она была ещё черновой
-  if (merge && Date.now() - merge.at < 5000) { merge.seg.t = t; merge = null; return; }
+  if (merge && Date.now() - merge.at < 5000) {
+    const a = merge.seg.t.toLowerCase().slice(0, 6), b = t.toLowerCase().slice(0, 6);
+    const same = b.startsWith(a) || a.startsWith(b);
+    const m = merge; merge = null;
+    if (same) { m.seg.t = t; return; }
+  }
   segs.push({ t, used: false });
   if (segs.length > 300) segs.shift();
 }
@@ -245,7 +250,7 @@ function bump() { clearTimeout(timer); timer = setTimeout(onPause, 1400); }
 function onPause() {
   if (!S.auto) return;
   const fresh = segs.filter(s => !s.used).map(s => s.t).join(' ');
-  if (words(fresh) < 4) return;
+  if (words(fresh) < 3) return;
   if (busy) { pending = true; return; }
   ask('auto');
 }
@@ -326,7 +331,7 @@ ${cfg.job || '(not provided)'}`;
 
 function userPrompt(kind, fresh, older) {
   let s = '';
-  if (hist.length) s += 'Questions already answered (context only, do not answer again):\n' + hist.slice(0, 3).reverse().map(h => '- ' + h.q).join('\n') + '\n\n';
+  if (hist.length) s += 'Questions answered earlier (context only; if the interviewer asks one of them again or follows up, answer again):\n' + hist.slice(0, 3).reverse().map(h => '- ' + h.q).join('\n') + '\n\n';
   if (older) s += 'Earlier transcript (context only):\n"' + older + '"\n\n';
   if (kind === 'typed') return s + 'The candidate typed this question:\n"' + fresh + '"';
   s += 'NEW transcript part:\n"' + fresh + '"\n\n';
@@ -378,7 +383,7 @@ const retryable = e => [400, 403, 404, 429].includes(e?.status) && !/credit bala
 
 async function ask(kind, typed) {
   if (!cfg.key) { openSettings('Сначала вставь ключ Anthropic API.'); return; }
-  let fresh, older;
+  let fresh, older, batch = null;
   if (kind === 'typed') {
     fresh = typed.trim(); if (!fresh) return;
     older = '';
@@ -386,10 +391,12 @@ async function ask(kind, typed) {
     if (kind === 'manual' && interim.trim()) {
       const seg = { t: interim.trim(), used: false }; segs.push(seg); merge = { seg, at: Date.now() }; interim = '';
     }
-    const un = segs.filter(s => !s.used);
+    let un = segs.filter(s => !s.used);
+    if (!un.length && kind === 'manual' && lastBatch) un = lastBatch;
     fresh = un.map(s => s.t).join(' ');
     if (!fresh.trim()) { if (kind === 'manual') status('Пока ничего не услышал'); return; }
-    older = segs.filter(s => s.used).map(s => s.t).join(' ').slice(-1200);
+    batch = un;
+    older = segs.filter(s => s.used && !un.includes(s)).map(s => s.t).join(' ').slice(-1200);
     un.forEach(s => s.used = true);
     drawTx();
   }
@@ -431,9 +438,10 @@ async function ask(kind, typed) {
     }
     if (job.dead) return;
     if (!shown && !noq && out.trim() && !out.trim().startsWith('NOQ')) { startCard(); render(out); shown = true; }
-    status(noq ? 'Слушаю: вопроса не было' : shown ? 'Готово за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' : 'Пустой ответ');
+    lastBatch = noq ? batch : null;
+    status(noq ? 'Вопроса не нашёл. Если он был, жми «Ответить сейчас» или пробел' : shown ? 'Готово за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' : 'Пустой ответ');
   } catch (e) {
-    if (!job.dead) status(errText(e), true);
+    if (!job.dead) { lastBatch = batch; status(errText(e) + ' · «Ответить сейчас» повторит', true); }
   } finally {
     if (cur === job) {
       cur = null; busy = false; $('stop').disabled = true;
