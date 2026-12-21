@@ -136,6 +136,12 @@ dialog label.tog{display:inline-flex}
         <option value="ru">Всегда русский</option>
       </select>
     </label>
+    <label>Модель
+      <select id="model">
+        <option value="fast">Быстрая (Haiku)</option>
+        <option value="smart">Умная, медленнее (Opus)</option>
+      </select>
+    </label>
     <label>Длина
       <select id="len">
         <option value="short">Коротко</option>
@@ -154,7 +160,7 @@ dialog label.tog{display:inline-flex}
 <script type="module">
 {
 const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.18.0/+esm';
-const MODEL = 'claude-opus-5-5';
+const MODELS = { fast: 'claude-haiku-5-5', smart: 'claude-opus-5-5' };
 const $ = id => document.getElementById(id);
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('ln_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -169,7 +175,8 @@ if (location.hash.startsWith('#k=')) {
 
 const cfg = {
   key: LS.get('key', ''), about: LS.get('about', ''), job: LS.get('job', ''),
-  alang: LS.get('alang', 'auto'), len: LS.get('len', 'short'), simple: LS.get('simple', true)
+  alang: LS.get('alang', 'auto'), len: LS.get('len', 'short'), simple: LS.get('simple', true),
+  model: LS.get('model', 'smart')
 };
 const S = { lang: LS.get('lang', 'en'), auto: LS.get('auto', true) };
 
@@ -181,11 +188,13 @@ const words = s => (s.trim().match(/\S+/g) || []).length;
 // ---------- настройки ----------
 function fillSettings() {
   $('key').value = cfg.key; $('about').value = cfg.about; $('job').value = cfg.job;
-  $('alang').value = cfg.alang; $('len').value = cfg.len; $('simple').checked = cfg.simple;
+  $('alang').value = cfg.alang; $('len').value = cfg.len; $('simple').checked = cfg.simple; $('model').value = cfg.model;
 }
 function saveSettings() {
   cfg.key = $('key').value.trim(); cfg.about = $('about').value.trim(); cfg.job = $('job').value.trim();
   cfg.alang = $('alang').value; cfg.len = $('len').value; cfg.simple = $('simple').checked;
+  if (cfg.model !== $('model').value) level = 0;
+  cfg.model = $('model').value;
   for (const k of Object.keys(cfg)) LS.set(k, cfg[k]);
   client = null;
 }
@@ -213,7 +222,9 @@ drawLang();
 
 // ---------- распознавание речи ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, wake = null, timer = 0;
+let rec = null, listening = false, wake = null, timer = 0, recAlive = false, recStartAt = 0;
+// страховка: если Chrome тихо перестал слушать, запускаем заново
+setInterval(() => { if (listening && !recAlive && Date.now() - recStartAt > 6000) { try { startRec(); } catch {} } }, 3000);
 let segs = [], interim = '', merge = null, lastBatch = null;
 
 function addFinal(t) {
@@ -246,7 +257,7 @@ function drawMic() {
   $('mic').classList.toggle('on', listening);
   $('mic-t').textContent = listening ? 'Слушаю · выключить' : 'Слушать';
 }
-function bump() { clearTimeout(timer); timer = setTimeout(onPause, 1400); }
+function bump() { clearTimeout(timer); timer = setTimeout(onPause, 1100); }
 function onPause() {
   if (!S.auto) return;
   const fresh = segs.filter(s => !s.used).map(s => s.t).join(' ');
@@ -255,6 +266,7 @@ function onPause() {
   ask('auto');
 }
 function startRec() {
+  recStartAt = Date.now();
   rec = new SR();
   rec.lang = S.lang === 'en' ? 'en-US' : 'ru-RU';
   rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
@@ -271,7 +283,9 @@ function startRec() {
     else if (e.error === 'audio-capture') { listening = false; status('Микрофон не найден', true); }
     else if (e.error === 'network') status('Распознаванию речи нужен интернет', true);
   };
+  rec.onstart = () => { recAlive = true; };
   rec.onend = () => {
+    recAlive = false;
     interim = '';
     if (listening) setTimeout(() => { if (listening) { try { startRec(); } catch {} } }, 200);
     else { drawMic(); drawTx(); }
@@ -338,14 +352,23 @@ function userPrompt(kind, fresh, older) {
   s += kind === 'auto'
     ? 'If the NEW part contains no question or request to the candidate (only the candidate talking, small talk fragments or noise), output exactly NOQ and nothing else.'
     : 'The candidate pressed the help button: answer the most likely question in the NEW part even if it is cut off. Do not output NOQ.';
+  s += '\n\nSpeech recognition is set to ' + (S.lang === 'en' ? 'English' : 'Russian') + '. If the NEW part is mostly meaningless word salad that looks like ' + (S.lang === 'en' ? 'Russian' : 'English') + ' speech misheard as ' + (S.lang === 'en' ? 'English' : 'Russian') + ', output exactly WRONGLANG and nothing else. Do not output WRONGLANG for normal ' + (S.lang === 'en' ? 'English' : 'Russian') + ' with a few recognition errors.';
   return s;
 }
 
 function makeStream(c, base, lvl) {
-  // 0: быстрый режим + запасная модель при отказе; 1: без быстрого режима; 2: минимальный запрос
-  if (lvl === 0) return c.beta.messages.stream({ ...base, speed: 'fast', betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', cache_control: { type: 'ephemeral' } });
-  if (lvl === 1) return c.beta.messages.stream({ ...base, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', cache_control: { type: 'ephemeral' } });
-  return c.messages.stream(base);
+  if (cfg.model === 'smart') {
+    // Opus 5.5: 0 быстрый режим + запасная модель при отказе; 1 без быстрого режима; 2 минимальный запрос
+    const b = { ...base, model: MODELS.smart };
+    if (lvl === 0) return c.beta.messages.stream({ ...b, speed: 'fast', betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', cache_control: { type: 'ephemeral' } });
+    if (lvl === 1) return c.beta.messages.stream({ ...b, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', cache_control: { type: 'ephemeral' } });
+    return c.messages.stream(b);
+  }
+  // Haiku 5.5 без размышления: самый быстрый первый токен. Запасной модели у Haiku нет.
+  const b = { ...base, model: MODELS.fast };
+  if (lvl === 0) return c.messages.stream({ ...b, thinking: { type: 'disabled' }, cache_control: { type: 'ephemeral' } });
+  if (lvl === 1) return c.messages.stream({ ...b, thinking: { type: 'disabled' } });
+  return c.messages.stream(b);
 }
 
 function render(text) {
@@ -405,11 +428,12 @@ async function ask(kind, typed) {
   busy = true; $('stop').disabled = false;
   status('Думаю…');
   const t0 = performance.now();
-  let out = '', shown = false, noq = false;
+  let out = '', shown = false, noq = false, wrong = false, refused = false, t1 = 0;
+  const CTRL = kind === 'typed' ? [] : kind === 'auto' ? ['NOQ', 'WRONGLANG'] : ['WRONGLANG'];
   try {
     const c = await getClient();
     const base = {
-      model: MODEL, max_tokens: 8000,
+      max_tokens: 8000,
       output_config: { effort: 'low' },
       system: systemPrompt(),
       messages: [{ role: 'user', content: userPrompt(kind, fresh, older) }]
@@ -419,27 +443,38 @@ async function ask(kind, typed) {
         job.stream = makeStream(c, base, level);
         for await (const ev of job.stream) {
           if (job.dead) break;
+          if (ev.type === 'message_delta' && ev.delta?.stop_reason === 'refusal') refused = true;
           if (ev.type !== 'content_block_delta' || ev.delta.type !== 'text_delta') continue;
           out += ev.delta.text;
+          if (!t1) t1 = performance.now();
           if (!shown) {
             const t = out.trimStart();
-            if (kind === 'auto' && t.startsWith('NOQ')) { noq = true; job.stream.abort(); break; }
-            if (kind === 'auto' && t.length < 4 && 'NOQ'.startsWith(t)) continue;
+            if (CTRL.includes('NOQ') && t.startsWith('NOQ')) { noq = true; job.stream.abort(); break; }
+            if (CTRL.includes('WRONGLANG') && t.startsWith('WRONGLANG')) { wrong = true; job.stream.abort(); break; }
+            if (CTRL.some(w => w.length > t.length && w.startsWith(t))) continue;
             shown = true; startCard();
           }
           render(out);
         }
         break;
       } catch (e) {
-        if (job.dead || noq) break;
+        if (job.dead || noq || wrong) break;
         if (!out && level < 2 && retryable(e)) { level++; continue; }
         throw e;
       }
     }
     if (job.dead) return;
-    if (!shown && !noq && out.trim() && !out.trim().startsWith('NOQ')) { startCard(); render(out); shown = true; }
+    if (wrong) {
+      const to = S.lang === 'en' ? 'ru' : 'en';
+      setLang(to);
+      startCard(); qEl.textContent = 'Переключил язык на ' + (to === 'ru' ? 'русский' : 'английский');
+      aEl.textContent = to === 'ru' ? 'Похоже, вопрос был на русском. Попроси повторить: «Повторите, пожалуйста, вопрос?»' : 'It sounded like English. Ask to repeat: «Sorry, could you repeat the question?»';
+      status('Язык распознавания сменён автоматически'); return;
+    }
+    if (!shown && !noq && out.trim() && !CTRL.some(w => out.trim().startsWith(w))) { startCard(); render(out); shown = true; }
     lastBatch = noq ? batch : null;
-    status(noq ? 'Вопроса не нашёл. Если он был, жми «Ответить сейчас» или пробел' : shown ? 'Готово за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' : 'Пустой ответ');
+    const sec = x => ((x - t0) / 1000).toFixed(1);
+    status(noq ? 'Вопроса не нашёл. Если он был, жми «Ответить сейчас» или пробел' : shown ? 'Первые слова через ' + sec(t1) + ' с · всё за ' + sec(performance.now()) + ' с' : refused ? 'Модель отказалась отвечать на этот вопрос' : 'Пустой ответ');
   } catch (e) {
     if (!job.dead) { lastBatch = batch; status(errText(e) + ' · «Ответить сейчас» повторит', true); }
   } finally {
