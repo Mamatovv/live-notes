@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Подсказчик</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eafff4);--em:#00a86b;--pink:light-dark(#ffd6e0,#3b1f2a);--line:light-dark(#d9d9d9,#1d4433);--mut:light-dark(#555,#9dbcad);--soft:light-dark(#f3faf6,#08241a);--err:light-dark(#b3261e,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1000px;margin:0 auto;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:4px 0 14px}
+h1{font-size:clamp(30px,5vw,42px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}
+h2{font-size:26px;line-height:1.1;margin:0 0 12px}
+.tools,.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:2px solid var(--ink);background:transparent;padding:0 16px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-width:58px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tog{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:600;cursor:pointer}
+.tog input{width:22px;height:22px;accent-color:var(--em);margin:0}
+.card{border-radius:20px;overflow:hidden;border:2px solid var(--ink);display:grid;grid-template-rows:auto 1fr;min-height:46vh}
+.q{background:var(--em);color:#fff;padding:14px 20px;font-size:18px;font-weight:600;line-height:1.35}
+.q span{display:block;font-weight:400;font-size:14px;opacity:.85}
+.a{padding:20px;font-size:clamp(19px,2.6vw,24px);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.a.help{font-size:17px;color:var(--mut);white-space:normal}
+.a.help ol{margin:0;padding-left:1.2em;display:grid;gap:6px}
+.a.help b{color:var(--ink)}
+.live{margin-top:14px;background:var(--pink);border-radius:20px;padding:14px;display:grid;gap:12px}
+.mic{background:var(--ink);color:var(--bg);min-height:56px;padding:0 22px;font-size:18px;display:inline-flex;gap:10px;align-items:center}
+.dot{width:12px;height:12px;border-radius:50%;background:currentColor;opacity:.4}
+.on .dot{background:#ff3b5c;opacity:1;animation:p 1.2s infinite}
+@keyframes p{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.on .dot{animation:none}}
+.tx{font-size:15px;line-height:1.5;max-height:7.6em;overflow:auto;overflow-wrap:anywhere}
+.tx .u{color:var(--mut)}.tx .n{font-weight:600}.tx .i{font-style:italic;color:var(--mut)}
+.status{font-size:14px;color:var(--mut)}
+.status.bad{color:var(--err);font-weight:600}
+form.ask{display:flex;gap:10px;margin-top:14px}
+form.ask input{flex:1}
+input,textarea,select{font-size:16px;min-height:44px;border:2px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--soft);width:100%}
+textarea{resize:vertical}
+details{margin-top:18px;border-top:2px solid var(--line);padding-top:10px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+#hl{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+#hl li{border-left:4px solid var(--em);padding:4px 0 4px 12px}
+#hl b{display:block}
+#hl p{margin:4px 0 0;white-space:pre-wrap}
+.note{font-size:13px;color:var(--mut);margin-top:18px}
+dialog{border:2px solid var(--ink);border-radius:20px;background:var(--bg);color:var(--ink);padding:20px;width:min(660px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+dialog::backdrop{background:rgb(0 0 0/.5)}
+dialog label{display:grid;gap:6px;font-weight:600;margin-bottom:12px}
+dialog label.tog{display:inline-flex}
+.hint{font-size:13px;color:var(--mut);font-weight:400}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:0 12px}
+.kbd{font-size:13px;color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Подсказчик</h1>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="Язык распознавания">
+      <button id="lang-en" type="button">EN</button>
+      <button id="lang-ru" type="button">RU</button>
+    </div>
+    <label class="tog" title="Отвечать само после паузы в речи"><input type="checkbox" id="auto"> Авто</label>
+    <button id="open-set" type="button">Настройки</button>
+  </div>
+</header>
+
+<main>
+  <section class="card" aria-live="polite">
+    <div class="q" id="q">Вопрос появится здесь<span>Распознанный вопрос, пересказанный по-русски</span></div>
+    <div class="a help" id="a">
+      <ol>
+        <li>Нажми <b>«Слушать»</b> и разреши микрофон.</li>
+        <li>Звук созвона пусти <b>в динамики, а не в наушники</b>: микрофон должен слышать интервьюера. Или открой эту страницу на телефоне рядом с ноутбуком.</li>
+        <li>Выбери язык интервью: <b>EN</b> или <b>RU</b>.</li>
+        <li>Ответ появится здесь сам после паузы. <b>Пробел</b> — ответить прямо сейчас.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="live">
+    <div class="row">
+      <button class="mic" id="mic" type="button"><span class="dot"></span><span id="mic-t">Слушать</span></button>
+      <button id="go" type="button">Ответить сейчас</button>
+      <button id="stop" type="button" disabled>Стоп</button>
+    </div>
+    <div class="tx" id="tx"><span class="u">Здесь будет то, что слышит микрофон.</span></div>
+    <div class="status" id="st" role="status"></div>
+  </section>
+
+  <form class="ask" id="ask">
+    <input id="typed" type="text" placeholder="Или впиши вопрос и нажми Enter" autocomplete="off">
+    <button type="submit">Ответ</button>
+  </form>
+  <p class="kbd">Пробел: ответить сейчас · Esc: остановить ответ · L: сменить язык · M: микрофон</p>
+
+  <details id="hist" hidden>
+    <summary>Предыдущие ответы</summary>
+    <ol id="hl"></ol>
+  </details>
+
+  <p class="note">Распознавание речи работает в Google Chrome (компьютер или Android). Ключ и профиль хранятся только в этом браузере.</p>
+</main>
+</div>
+
+<dialog id="dlg">
+  <h2>Настройки</h2>
+  <p class="hint" id="dlg-msg"></p>
+  <label>Ключ Anthropic API
+    <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
+    <span class="hint">Хранится только в этом браузере.</span>
+  </label>
+  <label>О себе
+    <textarea id="about" rows="6" placeholder="Роль, опыт по годам, 3-5 достижений с цифрами, сильные стороны, почему ищешь работу"></textarea>
+  </label>
+  <label>Вакансия и компания
+    <textarea id="job" rows="4" placeholder="Вставь текст вакансии и пару строк о компании"></textarea>
+  </label>
+  <div class="g2">
+    <label>Язык ответа
+      <select id="alang">
+        <option value="auto">Как в вопросе</option>
+        <option value="en">Всегда английский</option>
+        <option value="ru">Всегда русский</option>
+      </select>
+    </label>
+    <label>Длина
+      <select id="len">
+        <option value="short">Коротко</option>
+        <option value="normal">Подробнее</option>
+      </select>
+    </label>
+  </div>
+  <label class="tog"><input type="checkbox" id="simple"> Простой английский, короткие фразы</label>
+  <div class="row" style="margin-top:8px">
+    <button type="button" id="save">Сохранить</button>
+    <button type="button" id="test">Сохранить и проверить</button>
+    <button type="button" id="close">Закрыть</button>
+  </div>
+</dialog>
+
+<script type="module">
+{
+const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.18.0/+esm';
+const MODEL = 'claude-opus-5-5';
+const $ = id => document.getElementById(id);
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('ln_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('ln_' + k, JSON.stringify(v)); } catch {} }
+};
+
+// Ключ можно передать ссылкой вида .../#k=sk-ant-... : сохраняем и убираем из адреса
+if (location.hash.startsWith('#k=')) {
+  LS.set('key', decodeURIComponent(location.hash.slice(3)).trim());
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
+const cfg = {
+  key: LS.get('key', ''), about: LS.get('about', ''), job: LS.get('job', ''),
+  alang: LS.get('alang', 'auto'), len: LS.get('len', 'short'), simple: LS.get('simple', true)
+};
+const S = { lang: LS.get('lang', 'en'), auto: LS.get('auto', true) };
+
+const qEl = $('q'), aEl = $('a'), txEl = $('tx'), stEl = $('st'), dlg = $('dlg');
+
+function status(t, bad) { stEl.textContent = t || ''; stEl.classList.toggle('bad', !!bad); }
+const words = s => (s.trim().match(/\S+/g) || []).length;
+
+// ---------- настройки ----------
+function fillSettings() {
+  $('key').value = cfg.key; $('about').value = cfg.about; $('job').value = cfg.job;
+  $('alang').value = cfg.alang; $('len').value = cfg.len; $('simple').checked = cfg.simple;
+}
+function saveSettings() {
+  cfg.key = $('key').value.trim(); cfg.about = $('about').value.trim(); cfg.job = $('job').value.trim();
+  cfg.alang = $('alang').value; cfg.len = $('len').value; cfg.simple = $('simple').checked;
+  for (const k of Object.keys(cfg)) LS.set(k, cfg[k]);
+  client = null;
+}
+function openSettings(msg) { fillSettings(); $('dlg-msg').textContent = msg || ''; dlg.showModal(); }
+$('open-set').onclick = () => openSettings();
+$('close').onclick = () => dlg.close();
+$('save').onclick = () => { saveSettings(); dlg.close(); status('Сохранено'); };
+$('test').onclick = () => { saveSettings(); dlg.close(); ask('typed', 'Tell me about yourself.'); };
+
+// ---------- язык и авто ----------
+function drawLang() {
+  $('lang-en').setAttribute('aria-pressed', S.lang === 'en');
+  $('lang-ru').setAttribute('aria-pressed', S.lang === 'ru');
+}
+function setLang(l) {
+  S.lang = l; LS.set('lang', l); drawLang();
+  if (listening && rec) rec.stop(); // onend перезапустит с новым языком
+  status('Язык распознавания: ' + (l === 'en' ? 'английский' : 'русский'));
+}
+$('lang-en').onclick = () => setLang('en');
+$('lang-ru').onclick = () => setLang('ru');
+$('auto').checked = S.auto;
+$('auto').onchange = e => { S.auto = e.target.checked; LS.set('auto', S.auto); };
+drawLang();
+
+// ---------- распознавание речи ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, wake = null, timer = 0;
+let segs = [], interim = '', merge = null;
+
+function addFinal(t) {
+  t = t.trim(); if (!t) return;
+  // финальный вариант фразы, которую уже отправили по кнопке, когда она была ещё черновой
+  if (merge && Date.now() - merge.at < 5000) { merge.seg.t = t; merge = null; return; }
+  segs.push({ t, used: false });
+  if (segs.length > 300) segs.shift();
+}
+function drawTx() {
+  txEl.replaceChildren();
+  const last = segs.slice(-10);
+  if (!last.length && !interim) {
+    const s = document.createElement('span'); s.className = 'u';
+    s.textContent = listening ? 'Слушаю…' : 'Здесь будет то, что слышит микрофон.';
+    txEl.append(s); return;
+  }
+  for (const g of last) {
+    const s = document.createElement('span'); s.className = g.used ? 'u' : 'n'; s.textContent = g.t + ' '; txEl.append(s);
+  }
+  if (interim) { const s = document.createElement('span'); s.className = 'i'; s.textContent = interim; txEl.append(s); }
+  txEl.scrollTop = txEl.scrollHeight;
+}
+function drawMic() {
+  $('mic').classList.toggle('on', listening);
+  $('mic-t').textContent = listening ? 'Слушаю · выключить' : 'Слушать';
+}
+function bump() { clearTimeout(timer); timer = setTimeout(onPause, 1400); }
+function onPause() {
+  if (!S.auto) return;
+  const fresh = segs.filter(s => !s.used).map(s => s.t).join(' ');
+  if (words(fresh) < 4) return;
+  if (busy) { pending = true; return; }
+  ask('auto');
+}
+function startRec() {
+  rec = new SR();
+  rec.lang = S.lang === 'en' ? 'en-US' : 'ru-RU';
+  rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+  rec.onresult = e => {
+    let im = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) addFinal(r[0].transcript); else im += r[0].transcript;
+    }
+    interim = im; drawTx(); bump();
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { listening = false; status('Браузер не дал микрофон. Разреши доступ в адресной строке и нажми «Слушать» ещё раз.', true); }
+    else if (e.error === 'audio-capture') { listening = false; status('Микрофон не найден', true); }
+    else if (e.error === 'network') status('Распознаванию речи нужен интернет', true);
+  };
+  rec.onend = () => {
+    interim = '';
+    if (listening) setTimeout(() => { if (listening) { try { startRec(); } catch {} } }, 200);
+    else { drawMic(); drawTx(); }
+  };
+  rec.start();
+}
+async function micOn() {
+  if (!SR) { status('Этот браузер не распознаёт речь. Открой страницу в Google Chrome. Вопрос можно вписать вручную.', true); return; }
+  listening = true; drawMic(); drawTx();
+  try { startRec(); } catch (e) { listening = false; drawMic(); status('Не получилось включить микрофон: ' + e.message, true); return; }
+  status('Слушаю: ' + (S.lang === 'en' ? 'английский' : 'русский'));
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function micOff() {
+  listening = false; clearTimeout(timer);
+  try { rec?.stop(); } catch {}
+  try { wake?.release(); } catch {} wake = null;
+  drawMic(); status('Микрофон выключен');
+}
+$('mic').onclick = () => listening ? micOff() : micOn();
+if (!SR) status('Распознавание речи работает в Google Chrome. Здесь можно только вписывать вопрос.', true);
+
+// ---------- ответ модели ----------
+let A = null, client = null, level = 0, busy = false, pending = false, cur = null;
+const hist = [];
+
+async function getClient() {
+  if (!A) { const m = await import(SDK_URL); A = m.default || m.Anthropic; }
+  if (!client) client = new A({ apiKey: cfg.key, dangerouslyAllowBrowser: true, maxRetries: 1 });
+  return client;
+}
+
+function systemPrompt() {
+  const langRule = { auto: 'Reply in the same language the interviewer used.', en: 'Reply in English.', ru: 'Reply in Russian.' }[cfg.alang];
+  const n = cfg.len === 'short' ? 60 : 120;
+  return `You are a live interview copilot. The candidate is in a job interview right now and glances at your text while talking, so speed and clarity beat completeness.
+
+Input is a speech-to-text transcript from a microphone near the candidate. It mixes the interviewer's and the candidate's words without speaker labels, often without punctuation and with recognition errors. Reconstruct what was most likely said.
+
+Task: find the latest question or request to the candidate in the NEW part and write what the candidate can say in reply.
+
+Output format, plain text, no markdown, no headings:
+Line 1: "Q: " followed by the question restated in one short line in Russian.
+Then the reply the candidate can say out loud, in the first person:
+- first line: a direct one-sentence answer;
+- then 2 to 4 lines starting with "• ", each one short concrete point. For behavioral questions use a compact situation, action, result with a number.
+Keep the reply under ${n} words. ${langRule}${cfg.simple ? ' When replying in English, use simple everyday words and short sentences that are easy to say aloud.' : ''}
+For technical or knowledge questions, answer correctly and plainly.
+Use facts about the candidate only from the profile below. Never invent employers, titles, degrees or numbers: where a needed fact is missing, keep the point general or put a short placeholder in square brackets for the candidate to fill in, in Russian, e.g. [твой пример].
+
+Candidate profile:
+${cfg.about || '(not provided)'}
+
+Job and company:
+${cfg.job || '(not provided)'}`;
+}
+
+function userPrompt(kind, fresh, older) {
+  let s = '';
+  if (hist.length) s += 'Questions already answered (context only, do not answer again):\n' + hist.slice(0, 3).reverse().map(h => '- ' + h.q).join('\n') + '\n\n';
+  if (older) s += 'Earlier transcript (context only):\n"' + older + '"\n\n';
+  if (kind === 'typed') return s + 'The candidate typed this question:\n"' + fresh + '"';
+  s += 'NEW transcript part:\n"' + fresh + '"\n\n';
+  s += kind === 'auto'
+    ? 'If the NEW part contains no question or request to the candidate (only the candidate talking, small talk fragments or noise), output exactly NOQ and nothing else.'
+    : 'The candidate pressed the help button: answer the most likely question in the NEW part even if it is cut off. Do not output NOQ.';
+  return s;
+}
+
+function makeStream(c, base, lvl) {
+  // 0: быстрый режим + запасная модель при отказе; 1: без быстрого режима; 2: минимальный запрос
+  if (lvl === 0) return c.beta.messages.stream({ ...base, speed: 'fast', betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', cache_control: { type: 'ephemeral' } });
+  if (lvl === 1) return c.beta.messages.stream({ ...base, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', cache_control: { type: 'ephemeral' } });
+  return c.messages.stream(base);
+}
+
+function render(text) {
+  const t = text.replace(/^\s+/, '');
+  let q = '', a = t;
+  const m = t.match(/^Q:\s*(.*)(\n|$)/);
+  if (m) { q = m[1]; a = t.slice(m[0].length).replace(/^\s*\n/, ''); }
+  qEl.textContent = q || '…';
+  aEl.textContent = a;
+}
+function pushHistory() {
+  const q = qEl.textContent, a = aEl.textContent;
+  if (aEl.classList.contains('help') || !a.trim()) return;
+  hist.unshift({ q, a }); if (hist.length > 30) hist.pop();
+  const li = document.createElement('li');
+  const b = document.createElement('b'); b.textContent = q;
+  const p = document.createElement('p'); p.textContent = a;
+  li.append(b, p); $('hl').prepend(li); $('hist').hidden = false;
+}
+function startCard() {
+  pushHistory();
+  aEl.classList.remove('help'); aEl.textContent = ''; qEl.textContent = '…';
+}
+
+function errText(e) {
+  const msg = String(e?.message || e);
+  if (A?.AuthenticationError && e instanceof A.AuthenticationError) return 'Ключ не подходит. Проверь его в настройках.';
+  if (A?.PermissionDeniedError && e instanceof A.PermissionDeniedError) return 'У ключа нет доступа к модели: ' + msg;
+  if (A?.RateLimitError && e instanceof A.RateLimitError) return 'Слишком много запросов, подожди пару секунд.';
+  if (A?.APIConnectionError && e instanceof A.APIConnectionError) return 'Нет связи с API. Проверь интернет.';
+  if (/credit balance/i.test(msg)) return 'На ключе закончились деньги: пополни баланс в Claude Console.';
+  return 'Ошибка: ' + msg;
+}
+const retryable = e => [400, 403, 404, 429].includes(e?.status) && !/credit balance/i.test(String(e?.message));
+
+async function ask(kind, typed) {
+  if (!cfg.key) { openSettings('Сначала вставь ключ Anthropic API.'); return; }
+  let fresh, older;
+  if (kind === 'typed') {
+    fresh = typed.trim(); if (!fresh) return;
+    older = '';
+  } else {
+    if (kind === 'manual' && interim.trim()) {
+      const seg = { t: interim.trim(), used: false }; segs.push(seg); merge = { seg, at: Date.now() }; interim = '';
+    }
+    const un = segs.filter(s => !s.used);
+    fresh = un.map(s => s.t).join(' ');
+    if (!fresh.trim()) { if (kind === 'manual') status('Пока ничего не услышал'); return; }
+    older = segs.filter(s => s.used).map(s => s.t).join(' ').slice(-1200);
+    un.forEach(s => s.used = true);
+    drawTx();
+  }
+  if (cur) { cur.dead = true; try { cur.stream?.abort(); } catch {} }
+  const job = { dead: false, stream: null }; cur = job;
+  busy = true; $('stop').disabled = false;
+  status('Думаю…');
+  const t0 = performance.now();
+  let out = '', shown = false, noq = false;
+  try {
+    const c = await getClient();
+    const base = {
+      model: MODEL, max_tokens: 8000,
+      output_config: { effort: 'low' },
+      system: systemPrompt(),
+      messages: [{ role: 'user', content: userPrompt(kind, fresh, older) }]
+    };
+    for (;;) {
+      try {
+        job.stream = makeStream(c, base, level);
+        for await (const ev of job.stream) {
+          if (job.dead) break;
+          if (ev.type !== 'content_block_delta' || ev.delta.type !== 'text_delta') continue;
+          out += ev.delta.text;
+          if (!shown) {
+            const t = out.trimStart();
+            if (kind === 'auto' && t.startsWith('NOQ')) { noq = true; job.stream.abort(); break; }
+            if (kind === 'auto' && t.length < 4 && 'NOQ'.startsWith(t)) continue;
+            shown = true; startCard();
+          }
+          render(out);
+        }
+        break;
+      } catch (e) {
+        if (job.dead || noq) break;
+        if (!out && level < 2 && retryable(e)) { level++; continue; }
+        throw e;
+      }
+    }
+    if (job.dead) return;
+    if (!shown && !noq && out.trim() && !out.trim().startsWith('NOQ')) { startCard(); render(out); shown = true; }
+    status(noq ? 'Слушаю: вопроса не было' : shown ? 'Готово за ' + ((performance.now() - t0) / 1000).toFixed(1) + ' с' : 'Пустой ответ');
+  } catch (e) {
+    if (!job.dead) status(errText(e), true);
+  } finally {
+    if (cur === job) {
+      cur = null; busy = false; $('stop').disabled = true;
+      if (pending) { pending = false; onPause(); }
+    }
+  }
+}
+
+function stopAnswer() {
+  if (!cur) return;
+  cur.dead = true; try { cur.stream?.abort(); } catch {}
+  cur = null; busy = false; $('stop').disabled = true; status('Остановлено');
+}
+
+$('go').onclick = () => ask('manual');
+$('stop').onclick = stopAnswer;
+$('ask').addEventListener('submit', e => { e.preventDefault(); const v = $('typed').value; $('typed').value = ''; ask('typed', v); });
+
+document.addEventListener('keydown', e => {
+  if (dlg.open || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.code === 'Space') { e.preventDefault(); ask('manual'); }
+  else if (e.code === 'Escape') stopAnswer();
+  else if (e.code === 'KeyL') setLang(S.lang === 'en' ? 'ru' : 'en');
+  else if (e.code === 'KeyM') listening ? micOff() : micOn();
+});
+
+if (!cfg.key) openSettings('Вставь ключ Anthropic API, коротко о себе и вакансию. Профиль сильно улучшает ответы.');
+}
+</script>
+</body>
+</html>
