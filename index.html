@@ -82,8 +82,8 @@ dialog label.tog{display:inline-flex}
     <div class="q" id="q">Вопрос появится здесь<span>Распознанный вопрос, пересказанный по-русски</span></div>
     <div class="a help" id="a">
       <ol>
-        <li>Нажми <b>«Слушать»</b> и разреши микрофон.</li>
-        <li>Звук созвона пусти <b>в динамики, а не в наушники</b>: микрофон должен слышать интервьюера. Или открой эту страницу на телефоне рядом с ноутбуком.</li>
+        <li>Созвон на этом же компьютере: нажми <b>«Слушать созвон»</b>, выбери вкладку Teams/Meet/Zoom (или «Весь экран») и включи <b>«Поделиться звуком»</b>. Наушники можно оставить.</li>
+        <li>Иначе нажми <b>«Слушать»</b>: микрофон должен слышать интервьюера, поэтому звук созвона в динамики. Подойдёт и телефон рядом с ноутбуком.</li>
         <li>Выбери язык интервью: <b>EN</b> или <b>RU</b>.</li>
         <li>Ответ появится здесь сам после паузы. <b>Пробел</b>: ответить прямо сейчас.</li>
       </ol>
@@ -93,6 +93,7 @@ dialog label.tog{display:inline-flex}
   <section class="live">
     <div class="row">
       <button class="mic" id="mic" type="button"><span class="dot"></span><span id="mic-t">Слушать</span></button>
+      <button class="mic" id="call" type="button"><span class="dot"></span><span id="call-t">Слушать созвон</span></button>
       <button id="go" type="button">Ответить сейчас</button>
       <button id="stop" type="button" disabled>Стоп</button>
     </div>
@@ -104,7 +105,7 @@ dialog label.tog{display:inline-flex}
     <input id="typed" type="text" placeholder="Или впиши вопрос и нажми Enter" autocomplete="off">
     <button type="submit">Ответ</button>
   </form>
-  <p class="kbd">Пробел: ответить сейчас · Esc: остановить ответ · L: сменить язык · M: микрофон</p>
+  <p class="kbd">Пробел: ответить сейчас · Esc: остановить ответ · L: сменить язык · M: микрофон · C: созвон</p>
 
   <details id="hist" hidden>
     <summary>Предыдущие ответы</summary>
@@ -223,6 +224,7 @@ drawLang();
 // ---------- распознавание речи ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, wake = null, timer = 0, recAlive = false, recStartAt = 0;
+let source = 'mic', callStream = null, callTrack = null;
 // страховка: если Chrome тихо перестал слушать, запускаем заново
 setInterval(() => { if (listening && !recAlive && Date.now() - recStartAt > 6000) { try { startRec(); } catch {} } }, 3000);
 let segs = [], interim = '', merge = null, lastBatch = null;
@@ -254,8 +256,11 @@ function drawTx() {
   txEl.scrollTop = txEl.scrollHeight;
 }
 function drawMic() {
-  $('mic').classList.toggle('on', listening);
-  $('mic-t').textContent = listening ? 'Слушаю · выключить' : 'Слушать';
+  const m = listening && source === 'mic', c = listening && source === 'call';
+  $('mic').classList.toggle('on', m);
+  $('mic-t').textContent = m ? 'Слушаю · выключить' : 'Слушать';
+  $('call').classList.toggle('on', c);
+  $('call-t').textContent = c ? 'Слушаю созвон · выключить' : 'Слушать созвон';
 }
 function bump() { clearTimeout(timer); timer = setTimeout(onPause, 1100); }
 function onPause() {
@@ -267,7 +272,7 @@ function onPause() {
 }
 function startRec() {
   recStartAt = Date.now();
-  rec = new SR();
+  const me = rec = new SR();
   rec.lang = S.lang === 'en' ? 'en-US' : 'ru-RU';
   rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
   rec.onresult = e => {
@@ -283,29 +288,54 @@ function startRec() {
     else if (e.error === 'audio-capture') { listening = false; status('Микрофон не найден', true); }
     else if (e.error === 'network') status('Распознаванию речи нужен интернет', true);
   };
-  rec.onstart = () => { recAlive = true; };
+  rec.onstart = () => { if (rec === me) recAlive = true; };
   rec.onend = () => {
+    if (rec !== me) return; // это старый распознаватель, его уже заменили
     recAlive = false;
     interim = '';
     if (listening) setTimeout(() => { if (listening) { try { startRec(); } catch {} } }, 200);
     else { drawMic(); drawTx(); }
   };
-  rec.start();
+  if (source === 'call' && callTrack?.readyState === 'live') rec.start(callTrack); else rec.start();
 }
 async function micOn() {
+  if (listening) micOff(true);
+  source = 'mic';
   if (!SR) { status('Этот браузер не распознаёт речь. Открой страницу в Google Chrome. Вопрос можно вписать вручную.', true); return; }
   listening = true; drawMic(); drawTx();
   try { startRec(); } catch (e) { listening = false; drawMic(); status('Не получилось включить микрофон: ' + e.message, true); return; }
   status('Слушаю: ' + (S.lang === 'en' ? 'английский' : 'русский'));
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
 }
-function micOff() {
+function micOff(quiet) {
   listening = false; clearTimeout(timer);
   try { rec?.stop(); } catch {}
   try { wake?.release(); } catch {} wake = null;
-  drawMic(); status('Микрофон выключен');
+  if (callStream) { callStream.getTracks().forEach(t => t.stop()); callStream = null; callTrack = null; }
+  drawMic(); if (!quiet) status('Выключено');
 }
-$('mic').onclick = () => listening ? micOff() : micOn();
+async function callOn() {
+  if (!SR || !navigator.mediaDevices?.getDisplayMedia) { status('Захват звука созвона работает в Google Chrome на компьютере', true); return; }
+  if (listening) micOff(true);
+  let s;
+  try {
+    s = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'exclude'
+    });
+  } catch { status('Захват отменён'); return; }
+  const t = s.getAudioTracks()[0];
+  if (!t) { s.getTracks().forEach(x => x.stop()); status('Звука нет: выбери вкладку созвона или «Весь экран» и включи «Поделиться звуком»', true); return; }
+  callStream = s; callTrack = t; source = 'call';
+  t.onended = () => { if (source === 'call' && listening) { micOff(true); status('Захват звука остановлен'); } };
+  listening = true; drawMic(); drawTx();
+  try { startRec(); } catch (e) { micOff(true); status('Chrome не умеет распознавать звук созвона: обнови Chrome или используй «Слушать»', true); return; }
+  status('Слушаю созвон: ' + (S.lang === 'en' ? 'английский' : 'русский'));
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+$('mic').onclick = () => listening && source === 'mic' ? micOff() : micOn();
+$('call').onclick = () => listening && source === 'call' ? micOff() : callOn();
 if (!SR) status('Распознавание речи работает в Google Chrome. Здесь можно только вписывать вопрос.', true);
 
 // ---------- ответ модели ----------
@@ -348,6 +378,7 @@ function userPrompt(kind, fresh, older) {
   if (hist.length) s += 'Questions answered earlier (context only; if the interviewer asks one of them again or follows up, answer again):\n' + hist.slice(0, 3).reverse().map(h => '- ' + h.q).join('\n') + '\n\n';
   if (older) s += 'Earlier transcript (context only):\n"' + older + '"\n\n';
   if (kind === 'typed') return s + 'The candidate typed this question:\n"' + fresh + '"';
+  if (source === 'call') s += 'Audio source: the call itself, so the transcript is mostly the interviewer.\n\n';
   s += 'NEW transcript part:\n"' + fresh + '"\n\n';
   s += kind === 'auto'
     ? 'If the NEW part contains no question or request to the candidate (only the candidate talking, small talk fragments or noise), output exactly NOQ and nothing else.'
@@ -502,6 +533,7 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'Escape') stopAnswer();
   else if (e.code === 'KeyL') setLang(S.lang === 'en' ? 'ru' : 'en');
   else if (e.code === 'KeyM') listening ? micOff() : micOn();
+  else if (e.code === 'KeyC') listening ? micOff() : callOn();
 });
 
 if (!cfg.key) openSettings('Вставь ключ Anthropic API, коротко о себе и вакансию. Профиль сильно улучшает ответы.');
